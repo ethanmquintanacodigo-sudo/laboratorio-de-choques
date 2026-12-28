@@ -3057,6 +3057,32 @@
     text-decoration: underline;
     text-decoration-thickness: 2px;
   }
+
+  .tutorial-practico {
+    position: absolute;
+    z-index: 20;
+    top: max(100px, env(safe-area-inset-top, 0px));
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(420px, calc(100% - 24px));
+    padding: 14px;
+    box-sizing: border-box;
+    border: 1px solid #f2c200;
+    border-radius: 12px;
+    background: rgba(15, 20, 28, 0.96);
+    color: #fff;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+    pointer-events: auto;
+  }
+  .tutorial-practico[hidden] { display: none; }
+  .tutorial-practico h2, .tutorial-practico p { margin: 0 0 8px; }
+  .tutorial-practico h2 { font-size: 1rem; color: #f2c200; }
+  .tutorial-practico p { font-size: 0.95rem; }
+  .tutorial-practico small { display: block; margin-bottom: 8px; }
+  .tutorial-practico button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+  @media (max-width: 700px) {
+    .tutorial-practico { top: max(110px, env(safe-area-inset-top, 0px)); }
+  }
 </style>
 </head>
 <body>
@@ -3106,6 +3132,7 @@
           aria-controls="historialLibre">Historial</button>
         <button class="btn" type="button" id="btnComentarios" aria-expanded="false"
           aria-controls="panelComentarios">Comentarios</button>
+        <button class="btn" type="button" id="btnTutorial">Tutorial</button>
         <button class="btn" type="button" id="btnRegistroChoques" aria-expanded="false"
           aria-controls="registroChoques">Choques (0)</button>
         <button class="btn" type="button" id="btnSonido" aria-pressed="true">Sonido</button>
@@ -3290,6 +3317,14 @@
     <div class="ayuda" id="ayuda">W/S acelerar · N nitro · A/D girar · Espacio freno · C cámara · F libre · E editar · L
       ir a · J funciones · H sirena · X eyectar · K explotar (10 s en línea) · R reiniciar · I en línea</div>
   </div>
+
+  <section class="tutorial-practico" id="tutorialPractico" aria-labelledby="tutorialTitulo" translate="no" hidden>
+    <h2 id="tutorialTitulo"></h2>
+    <p id="tutorialInstruccion" role="status" aria-live="polite"></p>
+    <small id="tutorialPausa" role="status" hidden></small>
+    <small id="tutorialEstado" role="status"></small>
+    <button class="btn" type="button" id="btnSkipTutorial">Skip</button>
+  </section>
 
   <div class="tactil" id="tactil">
     <div class="pad izq">
@@ -3817,6 +3852,7 @@
         </div>
         <button class="btn editar-carro" type="button" id="btnEditarCarro" hidden>Editar en el taller de carros</button>
         <button class="empezar" type="button" id="btnEmpezar">Conducir</button>
+        <button class="btn" type="button" id="btnTutorialGaraje">Tutorial</button>
       </div>
     </section>
     <section class="catalogo">
@@ -16089,21 +16125,127 @@
     function abrirGaraje() {
       if (editando) cerrarEditor();
       jugando = false;
+      $('tutorialPractico').hidden = true;
       for (const k in controles) controles[k] = false;
       $('eyebrowGaraje').textContent = 'GARAJE · ' + Object.keys(botonesModelo).length + ' CARROS';
       $('tituloGaraje').textContent = 'Garaje';
       $('textoGaraje').textContent = 'Toca un carro para verlo aquí mismo, cambia el color y el acabado, y dale a Conducir.';
       portada.hidden = false;
     }
+
+    const claveTutorial = 'lc-tutorial-practico-v1';
+    const panelTutorial = $('tutorialPractico');
+    const tituloTutorial = $('tutorialTitulo');
+    const instruccionTutorial = $('tutorialInstruccion');
+    const pausaTutorial = $('tutorialPausa');
+    const estadoTutorial = $('tutorialEstado');
+    const btnSkipTutorial = $('btnSkipTutorial');
+    const pasosTutorial = [
+      {
+        es: 'Acelera: mantén W, ↑, el botón GAS o el gatillo derecho.',
+        en: 'Accelerate: hold W, ↑, the GAS button or the right trigger.',
+        listo: () => controles.acelerar
+      },
+      {
+        es: 'Gira: mantén A o D, las flechas, los botones de giro o la palanca izquierda.',
+        en: 'Steer: hold A or D, the arrow keys, the steering buttons or the left stick.',
+        listo: () => controles.izquierda || controles.derecha || Math.abs(controles.giro || 0) > 0.2
+      },
+      {
+        es: 'Frena: mantén S, ↓, el botón FRENO o el gatillo izquierdo.',
+        en: 'Brake: hold S, ↓, the BRAKE button or the left trigger.',
+        listo: () => controles.frenar
+      },
+      {
+        es: 'Usa el nitro: mantén N, el botón NITRO o el botón X del mando.',
+        en: 'Use nitro: hold N, the NITRO button or X on the controller.',
+        listo: () => controles.nitro && sim.estado.jugador.enNitro
+      },
+      {
+        es: 'Cambia de cámara con C, el botón Cámara o Y en el mando.',
+        en: 'Change the camera with C, the Camera button or Y on the controller.',
+        listo: () => modo !== camaraTutorial
+      }
+    ];
+    let tutorialVisto = false, tutorialActivo = false, pasoTutorial = 0, tiempoPasoTutorial = 0, camaraTutorial = 0;
+    let errorGuardarTutorial = false;
+    try {
+      tutorialVisto = localStorage.getItem(claveTutorial) === '1';
+    } catch (error) {
+      errorGuardarTutorial = true;
+      console.warn('No se pudo leer el estado del tutorial:', error);
+    }
+    function mostrarPasoTutorial() {
+      const ingles = idiomaAvisos === 'en';
+      tituloTutorial.textContent = (ingles ? 'DRIVING TUTORIAL · STEP ' : 'TUTORIAL DE CONDUCCIÓN · PASO ') +
+        (pasoTutorial + 1) + ' / ' + pasosTutorial.length;
+      instruccionTutorial.textContent = pasosTutorial[pasoTutorial][ingles ? 'en' : 'es'];
+      pausaTutorial.textContent = ingles ? 'Resume physics to continue, or press Skip.' : 'Reanuda la física para continuar o pulsa Skip.';
+      estadoTutorial.textContent = errorGuardarTutorial
+        ? (ingles ? 'Tutorial progress cannot be saved in this browser.' : 'No se puede guardar el estado del tutorial en este navegador.')
+        : '';
+    }
+    function iniciarTutorial() {
+      if (MODOS[modo].id === 'libre' || MODOS[modo].id === 'controlDummy') ponerCamara(0);
+      tutorialActivo = true;
+      pasoTutorial = 0;
+      tiempoPasoTutorial = 0;
+      camaraTutorial = modo;
+      panelTutorial.hidden = false;
+      mostrarPasoTutorial();
+      app.focus();
+    }
+    function terminarTutorial(omitido) {
+      tutorialActivo = false;
+      tutorialVisto = true;
+      panelTutorial.hidden = true;
+      try {
+        localStorage.setItem(claveTutorial, '1');
+        errorGuardarTutorial = false;
+      } catch (error) {
+        console.warn('No se pudo guardar el estado del tutorial:', error);
+        errorGuardarTutorial = true;
+        aviso(idiomaAvisos === 'en' ? 'TUTORIAL' : 'TUTORIAL',
+          idiomaAvisos === 'en' ? 'Could not save your tutorial preference.' : 'No se pudo guardar tu preferencia del tutorial.', true);
+        app.focus();
+        return;
+      }
+      if (!omitido) aviso('TUTORIAL', idiomaAvisos === 'en' ? 'Tutorial completed!' : '¡Tutorial completado!', true);
+      app.focus();
+    }
+    function actualizarTutorial(dt) {
+      if (!tutorialActivo) return;
+      const visible = jugando && !editando && !repeticionActiva;
+      panelTutorial.hidden = !visible;
+      pausaTutorial.hidden = !fisicaPausada;
+      if (!visible || fisicaPausada || dt <= 0) return;
+      if (pasosTutorial[pasoTutorial].listo()) tiempoPasoTutorial += dt;
+      else tiempoPasoTutorial = 0;
+      const requerido = pasoTutorial === pasosTutorial.length - 1 ? 0 : 0.3;
+      if (tiempoPasoTutorial < requerido || !pasosTutorial[pasoTutorial].listo()) return;
+      pasoTutorial++;
+      tiempoPasoTutorial = 0;
+      if (pasoTutorial === pasosTutorial.length) terminarTutorial(false);
+      else { camaraTutorial = modo; mostrarPasoTutorial(); }
+    }
+    btnSkipTutorial.addEventListener('keydown', e => e.stopPropagation());
+    btnSkipTutorial.addEventListener('click', () => terminarTutorial(true));
+    selectoresIdiomaAvisos.forEach(selector => selector.addEventListener('change', () => {
+      if (tutorialActivo) mostrarPasoTutorial();
+    }));
     function conducir() {
       verEnVitrina();
       jugando = true;
       portada.hidden = true;
       iniciarAudio();
       if (audio && audio.ctx.state === 'suspended') audio.ctx.resume();
+      if (!tutorialVisto && !tutorialActivo && !EL.mundo) iniciarTutorial();
+      else if (tutorialActivo) panelTutorial.hidden = false;
       app.focus();
     }
     btnEmpezar.addEventListener('click', conducir);
+    $('btnTutorial').addEventListener('click', iniciarTutorial);
+    $('btnTutorialGaraje').addEventListener('click', () => { conducir(); iniciarTutorial(); });
 
     // ------------------------------------------------------------ editor de pista
     const panelEditor = $('editor');
@@ -21666,6 +21808,7 @@
       ajustarObjetivo130(dtReal);
       ajustarCalidad(dtReal);
       actualizarDispositivos(dt);
+      actualizarTutorial(dt);
       if (fisicaPausada && EL.mundo) {
         ponerPausaFisica(false);
         aviso('FÍSICA', 'La física se reanudó al entrar en línea.');
